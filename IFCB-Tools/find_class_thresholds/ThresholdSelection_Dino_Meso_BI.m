@@ -3,11 +3,19 @@
 
 clear;
 
-class2do_string='Dinophysis'; ymax=20;
-%class2do_string='Mesodinium'; ymax=35; 
+%%%% USER INPUT - set these before running %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+class2do_string='Dinophysis'; ymax=20; chosen_threshold=0.75;
+%class2do_string='Mesodinium'; ymax=35; chosen_threshold=0.50;
+
+plot_all_thresholds=false;  % true  = a figure for every threshold in threlist
+                            % false = only chosen_threshold
+save_adjusted=true;         % false = figures only, leave
+                            %         summary_adjustedTB_<class>.mat untouched
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 filepath = '~/Documents/MATLAB/ifcb-data-science/';
 outpath = [filepath 'IFCB-Data/BuddInlet/class/Figs/'];
+figpath = '~/Documents/MATLAB/bloom-baby-bloom/BuddInlet/Figs/';  % clean version for the paper
 class_indices_path=[filepath 'IFCB-Tools/convert_index_class/class_indices.mat'];   
 addpath(genpath('~/Documents/MATLAB/ifcb-analysis/'));
 addpath(genpath(filepath));
@@ -48,15 +56,40 @@ clearvars filelist im it i imclass ind class2use classcount ml_analyzed;
 
 %%%% stem plot by year
 yrlist={'2021';'2022';'2023'};
+yrnum=[2021 2022 2023];
+yrcol=[ 27 158 119;                      % one color per year in the scatter
+       217  95   2;                      % (ColorBrewer Dark2, hardcoded so this
+       117 112 179]/255;                 %  script needs no extra path)
 
 %fit = goodnessOfFit(auto(:,i),man,'MSE');
 
-for i=1:length(threlist)
+idx=find(threlist>=chosen_threshold,1);
+if isempty(idx)
+    error('chosen_threshold=%g exceeds the maximum in threlist (%g).',...
+        chosen_threshold,max(threlist));
+end
+if threlist(idx)~=chosen_threshold
+    warning('chosen_threshold=%g is not in threlist; using %g instead.',...
+        chosen_threshold,threlist(idx));
+end
+
+if plot_all_thresholds
+    ithre=1:length(threlist);
+else
+    ithre=idx;              % must include idx: m(idx) is used by the save below
+end
+
+for i=ithre
 
     %%%% plot scatter plot
     figure('Units','inches','Position',[1 1 3.5 3.5],'PaperPositionMode','auto');
     plot([0 ymax],[0 ymax],'k--'); hold on;  
-    plot(man,auto(:,i),'ko','Markersize',5); hold on;
+    hy=gobjects(length(yrnum),1);        % color the points by year
+    for y=1:length(yrnum)
+        idy=(matdate.Year==yrnum(y));
+        hy(y)=plot(man(idy),auto(idy,i),'o','Markersize',5,...
+            'MarkerEdgeColor',yrcol(y,:),'LineWidth',.8); hold on;
+    end
     lin_fit{i} = fitlm(man,auto(:,i));
     Rsq(i) = lin_fit{i}.Rsquared.ordinary;
     Coeffs(i,:) = lin_fit{i}.Coefficients.Estimate;
@@ -70,10 +103,29 @@ for i=1:length(threlist)
     xlabel('manual','fontsize',12)
     ylabel('classifier','fontsize',12)
     title(['th=' num2str(threlist(i)) ' ' char(label) ' (cells mL^{-1})'],'fontsize',12);
+    lg=legend(hy,yrlist,'Location','southeast','fontsize',10);
+    legend boxoff
     m(i) = Coeffs(i,2);
 
     % set figure parameters
     exportgraphics(gcf,[outpath 'Scatter_' num2str(class2do_string) ' ' type '_' num2str(threlist(i)) '.png'],'Resolution',100)    
+    hold off
+
+    %%%% plot clean scatter plot (black points, no title or fit statistics)
+    figure('Units','inches','Position',[1 1 3.5 3.5],'PaperPositionMode','auto');
+    plot([0 ymax],[0 ymax],'k--'); hold on;
+    plot(man,auto(:,i),'ko','Markersize',5); hold on;
+    eval(['fplot(@(x)x*' num2str(Coeffs(i,2)) '+' num2str(Coeffs(i,1)) ''' , xlim, ''color'', ''r'')'])
+    set(gca,'xlim',[0 ymax],'ylim',[0 ymax],'fontsize',10,'TickDir','out','fontsize',10,'box','on');
+    axis square;
+    xlabel('manual','fontsize',12)
+    ylabel('classifier','fontsize',12)
+
+    % set figure parameters
+    % print (not exportgraphics) so the saved file keeps the full 3.5 x 3.5 in
+    % canvas; exportgraphics crops tightly to the axes content
+    set(gcf,'PaperUnits','inches','PaperPosition',[0 0 3.5 3.5]);
+    print(gcf,[figpath 'Scatter_clean_' num2str(class2do_string) '_' type '_' num2str(threlist(i)) '.png'],'-dpng','-r300')
     hold off
 
     %%%% plot by year
@@ -91,10 +143,10 @@ for i=1:length(threlist)
     else
         hc=stem(matdate,auto(:,i),'k-','Linewidth',.5,'Marker','none'); hold on;
     end
-        hmm=plot(T.dt,T.mesoML_microscopy,'bo','MarkerSize',4); hold on;     
+        hmm=plot(T.dt,T.MesoML_micro,'bo','MarkerSize',4); hold on;     
 
     if contains(class2do_string,'Dinophysis')==1    
-            hmm=plot(T.dt,T.dinoML_microscopy,'bo','MarkerSize',4); hold on;    
+            hmm=plot(T.dt,T.DinoML_micro,'bo','MarkerSize',4); hold on;    
     end
         set(gca,'xgrid','on','tickdir','out','xlim',[datetime([char(yrlist(j)) '-05-01']) datetime([char(yrlist(j)) '-10-01'])],...
             'xticklabel',{},'ylim',[0 ymax],'fontsize',10,'ycolor','k'); 
@@ -121,19 +173,18 @@ load([filepath 'IFCB-Data/BuddInlet/class/summary_allTB_bythre_Dinophysis_Mesodi
     'dinocount_above_threTB','mesocount_above_threTB','threlist','filelistTB',...
     'filecommentTB','runtypeTB','mdateTB','ml_analyzedTB');
 
+idx=find(threlist>=chosen_threshold,1);     % chosen_threshold set at the top
 if (contains(class2do_string,'Dinophysis'))==1   
-    chosen_threshold=.75;
-    idx=find(threlist>=chosen_threshold,1);        
     slope=m(idx);
     classcount_adjust_TB=dinocount_above_threTB(:,idx)./slope;  
 elseif (contains(class2do_string,'Mesodinium'))==1   
-    chosen_threshold=.5;  
-    idx=find(threlist>=chosen_threshold,1);        
     slope=1;    
     classcount_adjust_TB=mesocount_above_threTB(:,idx)./slope;    
 end
 
-save([filepath 'IFCB-Data/BuddInlet/class/summary_adjustedTB_' class2do_string],...
-    'chosen_threshold','slope','class2do_string',...
-    'classcount_adjust_TB','filelistTB','mdateTB','ml_analyzedTB','filecommentTB','runtypeTB');
+if save_adjusted
+    save([filepath 'IFCB-Data/BuddInlet/class/summary_adjustedTB_' class2do_string],...
+        'chosen_threshold','slope','class2do_string',...
+        'classcount_adjust_TB','filelistTB','mdateTB','ml_analyzedTB','filecommentTB','runtypeTB');
+end
 
